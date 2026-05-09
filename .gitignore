@@ -130,5 +130,13 @@ docs/**/modelzoo.md
 
 # Pytorch
 *.pth
+*.pt
+
+# Hugging Face Spaces / JustDance (no weights, outputs, or large media in git)
+*.mp4
+outputs/
+temp/
+checkpoints/
+.cache/
 
 *.DS_Store

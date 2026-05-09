@@ -1,7 +1,10 @@
 # Copyright (c) OpenMMLab. All rights reserved.
 import os
 import tempfile
+from collections import deque
 from typing import Optional
+import shutil
+import subprocess
 
 import cv2
 import mmcv
@@ -17,11 +20,13 @@ from mmpose.visualization import PoseLocalVisualizer
 try:
     from .calculate_similarity import (calculate_similarity,
                                        select_piece_from_similarity)
+    from .score_utils import compute_part_scores
     from .utils import (blend_images, convert_video_fps, get_smoothed_kpt,
                         resize_image_to_fixed_height)
 except ImportError:
     from calculate_similarity import (calculate_similarity,
                                       select_piece_from_similarity)
+    from score_utils import compute_part_scores
     from utils import (blend_images, convert_video_fps, get_smoothed_kpt,
                        resize_image_to_fixed_height)
 
@@ -150,7 +155,8 @@ class VideoProcessor:
     def run(self,
             tch_video: str,
             stu_video: str,
-            output_file: Optional[str] = None):
+            output_file: Optional[str] = None,
+            return_scores: bool = False):
         # extract human poses
         tch_kpts = self.get_keypoints_from_video(tch_video)
         stu_kpts = self.get_keypoints_from_video(stu_video)
@@ -167,12 +173,19 @@ class VideoProcessor:
         if output_file is None:
             fname = f'{tch_name}-{stu_name}.mp4'
             output_file = os.path.join(tempfile.mkdtemp(), fname)
-        return self.generate_output_video(tch_video, stu_video, output_file,
-                                          tch_kpts, stu_kpts, piece_info)
+        return self.generate_output_video(
+            tch_video,
+            stu_video,
+            output_file,
+            tch_kpts,
+            stu_kpts,
+            piece_info,
+            return_scores=return_scores)
 
     def generate_output_video(self, tch_video: str, stu_video: str,
                               output_file: str, tch_kpts: np.ndarray,
-                              stu_kpts: np.ndarray, piece_info: dict) -> str:
+                              stu_kpts: np.ndarray, piece_info: dict,
+                              return_scores: bool = False):
         """Generate an output video with keypoints overlay."""
 
         tch_video_reader = mmcv.VideoReader(tch_video)
@@ -182,7 +195,13 @@ class VideoProcessor:
         for _ in range(piece_info['stu_start']):
             _ = next(stu_video_reader)
 
-        score, last_vis_score = 0, 0
+        recent_total_scores = deque(maxlen=30)
+
+        total_scores = []
+        upper_scores = []
+        lower_scores = []
+        torso_scores = []
+        sync_scores = []
         video_writer = None
         for i in track_iter_progress(range(piece_info['length'])):
             tch_frame = mmcv.bgr2rgb(next(tch_video_reader))
@@ -214,19 +233,23 @@ class VideoProcessor:
                 stu_out_img, tch_out_img, blend_ratios=(1, 0.3))
 
             # draw score
-            score_frame = piece_info['similarity'][i]
-            score += score_frame * 1000
-            if score - last_vis_score > 1500:
-                last_vis_score = score
+            total_s, upper_s, lower_s, torso_s = compute_part_scores(
+                tch_kpt, stu_kpt, conf_thr=0.3)
+            sync_s = float(np.clip(float(piece_info['similarity'][i]) * 100.0,
+                                   0.0, 100.0))
+
+            total_scores.append(float(total_s))
+            upper_scores.append(float(upper_s))
+            lower_scores.append(float(lower_s))
+            torso_scores.append(float(torso_s))
+            sync_scores.append(sync_s)
+
+            recent_total_scores.append(float(total_s))
+            total_disp = float(np.mean(recent_total_scores))
             self.visualizer.set_image(out_img)
             self.visualizer.draw_texts(
-                'score: ', (60, 30),
-                font_sizes=15,
-                colors=(255, 255, 255),
-                vertical_alignments='bottom')
-            self.visualizer.draw_texts(
-                f'{int(last_vis_score)}', (115, 30),
-                font_sizes=30 * max(0.4, score_frame),
+                f'Total Score: {total_disp:.1f}', (30, 50),
+                font_sizes=22,
                 colors=(255, 255, 255),
                 vertical_alignments='bottom')
             out_img = self.visualizer.get_image()
@@ -243,7 +266,150 @@ class VideoProcessor:
 
         if video_writer is not None:
             video_writer.release()
-        return output_file
+
+        # Transcode to a browser-compatible H.264 MP4 for Gradio playback.
+        output_web = self._transcode_for_web(output_file)
+
+        if not return_scores:
+            return output_web
+
+        return output_web, dict(
+            total=total_scores,
+            upper=upper_scores,
+            lower=lower_scores,
+            torso=torso_scores,
+            sync=sync_scores)
+
+    def _transcode_for_web(self, input_mp4: str) -> str:
+        """Transcode MP4 to H.264/yuv420p for browser playback.
+
+        Uses:
+          ffmpeg -y -i input.mp4 -vcodec libx264 -pix_fmt yuv420p -acodec aac output_web.mp4
+
+        If the input has no audio stream, ffmpeg will still produce a valid MP4
+        (without audio) in most builds; we keep the command consistent.
+        """
+        ffmpeg = shutil.which('ffmpeg')
+        if ffmpeg is None:
+            # Try to use an embedded ffmpeg provided by imageio-ffmpeg
+            try:
+                import imageio_ffmpeg  # type: ignore
+
+                ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+                print(f'[just_dance] use imageio-ffmpeg: {ffmpeg}')
+            except Exception:
+                print(
+                    '[just_dance] ffmpeg not found in PATH and imageio-ffmpeg '
+                    'is not available. Skip transcoding and return original mp4.',
+                )
+                return input_mp4
+
+        base, ext = os.path.splitext(input_mp4)
+        output_web = f'{base}_web{ext}'
+
+        cmd = [
+            ffmpeg,
+            '-y',
+            '-i',
+            input_mp4,
+            '-vcodec',
+            'libx264',
+            '-pix_fmt',
+            'yuv420p',
+            '-movflags',
+            '+faststart',
+            '-acodec',
+            'aac',
+            output_web,
+        ]
+        try:
+            proc = subprocess.run(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=True,
+            )
+        except FileNotFoundError as e:
+            print(
+                '[just_dance] ffmpeg not found when running command. '
+                'Skip transcoding and return original mp4. '
+                f'Error: {e}',
+            )
+            return input_mp4
+        except subprocess.CalledProcessError as e:
+            print(
+                '[just_dance] ffmpeg transcoding failed. '
+                'Fallback to original mp4.\n'
+                f'Command: {" ".join(cmd)}\n'
+                f'Return code: {e.returncode}\n'
+                f'STDERR:\n{e.stderr}',
+            )
+            # Retry without audio in case input has no audio stream.
+            cmd_no_audio = [c for c in cmd if c != 'aac']
+            # replace "-acodec aac" with "-an"
+            try:
+                acodec_idx = cmd_no_audio.index('-acodec')
+                # remove '-acodec' and its value
+                del cmd_no_audio[acodec_idx:acodec_idx + 2]
+            except ValueError:
+                pass
+            cmd_no_audio.insert(-1, '-an')
+            try:
+                proc = subprocess.run(
+                    cmd_no_audio,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    check=True,
+                )
+                cmd = cmd_no_audio
+            except Exception as e2:
+                print(
+                    '[just_dance] ffmpeg retry without audio also failed. '
+                    'Fallback to original mp4.\n'
+                    f'Command: {" ".join(cmd_no_audio)}\n'
+                    f'Error: {e2}',
+                )
+                return input_mp4
+        except Exception as e:
+            print(
+                '[just_dance] Unexpected error during transcoding. '
+                'Fallback to original mp4.\n'
+                f'Command: {" ".join(cmd)}\n'
+                f'Error: {e}',
+            )
+            return input_mp4
+
+        # Only treat as success if output exists and is non-empty.
+        try:
+            if (not os.path.exists(output_web)) or os.path.getsize(output_web) <= 0:
+                print(
+                    '[just_dance] ffmpeg produced no valid output file. '
+                    'Fallback to original mp4.\n'
+                    f'Command: {" ".join(cmd)}\n'
+                    f'STDERR:\n{getattr(proc, "stderr", "")}',
+                )
+                return input_mp4
+        except OSError as e:
+            print(
+                '[just_dance] Failed to stat transcoded output. '
+                'Fallback to original mp4.\n'
+                f'Error: {e}',
+            )
+            return input_mp4
+
+        # Do not delete the original mp4 unless we're sure the web version exists.
+        try:
+            if os.path.abspath(output_web) != os.path.abspath(input_mp4):
+                os.remove(input_mp4)
+        except OSError as e:
+            print(
+                '[just_dance] Warning: failed to remove original mp4 after '
+                f'successful transcoding: {e}',
+            )
+
+        return output_web
 
 
 if __name__ == '__main__':

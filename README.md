@@ -37,6 +37,20 @@
 
 </div>
 
+## Hugging Face Spaces (JustDance Dashboard)
+
+This repo includes a Gradio dashboard for the `projects/just_dance` demo.
+
+- **Entry point**: `app.py` (repository root) — compatible with Hugging Face Spaces default startup.
+- **No weights committed**: model checkpoints are downloaded automatically on first inference run.
+- **Browser playback**: output videos are transcoded to H.264 MP4 via `ffmpeg` (Spaces provides `ffmpeg`; locally you can install it or rely on `imageio-ffmpeg`).
+
+### Run locally
+
+```bash
+python app.py
+```
+
 <div align="center">
   <a href="https://openmmlab.medium.com/" style="text-decoration:none;">
     <img src="https://user-images.githubusercontent.com/25839884/219255827-67c1a27f-f8c5-46a9-811d-5e57448c61d1.png" width="3%" alt="" /></a>

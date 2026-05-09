@@ -1,4 +1,22 @@
--r requirements/build.txt
--r requirements/runtime.txt
--r requirements/tests.txt
--r requirements/optional.txt
+# Hugging Face Spaces (JustDance dashboard) - minimal runtime deps
+# Goal: faster, more stable builds (no docs/tests/dev extras).
+
+# UI
+gradio==3.50.2
+
+# Core numerical + DL (CPU by default on Spaces)
+numpy==1.26.4
+torch==2.2.2
+torchvision==0.17.2
+
+# OpenMMLab runtime stack (compatible set)
+mmengine==0.10.4
+mmdet==3.2.0
+# Use lite build for broader CPU wheel availability (no CUDA custom ops needed here)
+mmcv-lite==2.1.0
+
+# Video / image IO
+opencv-python-headless==4.9.0.80
+
+# ffmpeg binary for transcoding fallback (if system ffmpeg missing)
+imageio-ffmpeg==0.6.0
