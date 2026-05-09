@@ -1,3 +1,55 @@
+# Just Dance AI Dashboard · Fork of OpenMMLab MMPose
+
+> **Upstream:** This repository is **derived from [OpenMMLab MMPose](https://github.com/open-mmlab/mmpose)**. It is **not** a from-scratch pose framework; it extends MMPose for an interactive Just Dance–style workflow, reporting, and deployment.
+>
+> **Original repository:** [https://github.com/open-mmlab/mmpose](https://github.com/open-mmlab/mmpose)  
+> **Upstream remote (local convention):** `upstream` → `https://github.com/open-mmlab/mmpose.git`  
+> **This fork’s default push remote:** `origin` → this GitHub project.
+>
+> **License & attribution:** The upstream **LICENSE** and OpenMMLab branding in the documentation below remain applicable to the MMPose codebase. Additions and modifications in this fork are provided under the same spirit of open-source use; see the repository **LICENSE** file for the exact terms.
+
+## What this fork adds
+
+Compared to upstream MMPose, this project **adds** (non-exhaustive):
+
+| Area | Description |
+|------|-------------|
+| **Just Dance AI Dashboard** | Gradio-based dashboard for teacher/student video comparison and scoring. |
+| **Hugging Face Spaces deployment** | Root [`app.py`](app.py) entrypoint, minimal [`requirements.txt`](requirements.txt), and `.gitignore` rules suitable for Spaces builds. |
+| **Gradio UI** | Blocks layout, KPI cards, markdown report panels, reset flow. |
+| **Part-wise scoring** | COCO-17–based upper / lower / torso scores (`projects/just_dance/score_utils.py`). |
+| **Motion analysis report** | Six markdown cards generated from score sequences (`projects/just_dance/report_generator.py`). |
+| **Video transcoding for playback** | H.264-friendly MP4 for in-browser Gradio video (`projects/just_dance/process_video.py`, with `ffmpeg` / `imageio-ffmpeg` fallback). |
+| **Dashboard redesign** | Dark-theme dashboard styling in `projects/just_dance/app.py` (CSS + layout). |
+
+**Primary change locations:**
+
+- [`projects/just_dance/`](projects/just_dance/) — application logic, UI, scoring, reporting, video pipeline.
+- [`app.py`](app.py) — Hugging Face Spaces entrypoint (imports and launches the Gradio demo).
+- [`requirements.txt`](requirements.txt) — trimmed runtime dependencies for Spaces / Just Dance.
+
+---
+
+## Project overview
+
+This fork keeps the full **MMPose** tree so RTMPose inference, configs, and tooling continue to work as upstream intended. On top of that, it ships a **Just Dance–style demo**: upload teacher and student videos, run alignment and similarity as in the original `just_dance` project, visualize results, and read structured **markdown** feedback—optimized for **CPU-first** and **Hugging Face Spaces** workflows.
+
+## Demo features
+
+- **Two-video workflow:** teacher + student uploads (with optional example assets under `projects/just_dance/resources/` when present).
+- **Analysis run:** pose estimation, snippet alignment, similarity-based sync signal, part-wise scores, and merged output video.
+- **Dashboard:** KPI-style summary, six-card markdown report (overall, limbs, torso, sync, suggestions), and **reset** to return to the upload state without reloading the page.
+- **Playback:** output video transcoded for browser-friendly **H.264** playback where possible.
+
+## Hugging Face Spaces
+
+- **Entry point:** [`app.py`](app.py) at the **repository root** (Spaces default).
+- **Dependencies:** see [`requirements.txt`](requirements.txt) (minimal set for faster, more stable builds; weights are **not** committed and are downloaded on first inference).
+- **Local run:** `python app.py` from the repo root (same entry as Spaces for local smoke tests).
+- **Media / cache:** large artifacts (e.g. `*.mp4`, `*.pth`, `outputs/`, `checkpoints/`) are listed in [`.gitignore`](.gitignore); do not commit model weights or generated videos.
+
+---
+
 <div align="center">
   <img src="resources/mmpose-logo.png" width="450"/>
   <div>&nbsp;</div>
@@ -36,20 +88,6 @@
 [🔥RTMPose](/projects/rtmpose/)
 
 </div>
-
-## Hugging Face Spaces (JustDance Dashboard)
-
-This repo includes a Gradio dashboard for the `projects/just_dance` demo.
-
-- **Entry point**: `app.py` (repository root) — compatible with Hugging Face Spaces default startup.
-- **No weights committed**: model checkpoints are downloaded automatically on first inference run.
-- **Browser playback**: output videos are transcoded to H.264 MP4 via `ffmpeg` (Spaces provides `ffmpeg`; locally you can install it or rely on `imageio-ffmpeg`).
-
-### Run locally
-
-```bash
-python app.py
-```
 
 <div align="center">
   <a href="https://openmmlab.medium.com/" style="text-decoration:none;">
